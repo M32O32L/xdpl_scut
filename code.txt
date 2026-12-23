@@ -1,0 +1,896 @@
+# evaluation = obs
+# simulation = sim
+
+import logging
+
+
+def bias(obs, sim):
+    if obs.shape[0] == sim.shape[0]:
+        bias_value = torch.nansum(sim - obs) / len(obs)
+        return bias_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def pbias(obs, sim):
+    if obs.shape[0] == sim.shape[0]:
+        pbias_value = 100 * (torch.nansum(sim - obs) / torch.nansum(obs))
+        return pbias_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def nashsutcliffe(obs, sim):
+    if obs.shape[0] == sim.shape[0]:
+        mean_observed = torch.nanmean(obs)
+        # compute numerator and denominator
+        numerator = torch.nansum((obs - sim) ** 2)
+        denominator = torch.nansum((obs - mean_observed) ** 2)
+        # compute coefficient
+        nse_value = 1 - (numerator / denominator)
+        return nse_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def lognashsutcliffe(obs, sim, epsilon=0):  # log Nash-Sutcliffe model efficiency
+    if obs.shape[0] == sim.shape[0]:
+        s, e = sim + epsilon, obs + epsilon
+        lognashsutcliffe_value = (
+                1
+                - torch.sum((torch.log(s) - torch.log(e)) ** 2)
+                / torch.sum((torch.log(e) - torch.mean(torch.log(e))) ** 2)
+        )
+        return lognashsutcliffe_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def log_p(obs, sim):  # Logarithmic probability distribution
+    scale = torch.mean(obs) / 10
+    if scale < 0.01:
+        scale = torch.tensor(0.01)
+    if obs.shape[0] == sim.shape[0]:
+        y = (obs - sim) / scale
+        normpdf = -(y ** 2) / 2 - torch.log(torch.sqrt(2 * torch.tensor(3.141592653589793)))
+        log_p_value = torch.mean(normpdf)
+        return log_p_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def correlationcoefficient(obs, sim):  # Correlation Coefficient
+    if obs.shape[0] == sim.shape[0]:
+        # Stack tensors to compute correlation
+        stacked = torch.stack([obs, sim], dim=0)
+        correlation_coefficient = torch.corrcoef(stacked)[0, 1]
+        return correlation_coefficient
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def rsquared(obs, sim):  # Coefficient of Determination
+    if obs.shape[0] == sim.shape[0]:
+        rsquared_value = correlationcoefficient(obs, sim) ** 2
+        return rsquared_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def mse(obs, sim):
+    if obs.shape[0] == sim.shape[0]:
+        mse_value = torch.nanmean((obs - sim) ** 2)
+        return mse_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def rmse(obs, sim):
+    if obs.shape[0] == sim.shape[0] and obs.shape[0] > 0:
+        rmse_value = torch.sqrt(mse(obs, sim))
+        return rmse_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def mae(obs, sim):
+    if obs.shape[0] == sim.shape[0] and obs.shape[0] > 0:
+        mae_value = torch.mean(torch.abs(sim - obs))
+        return mae_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def rrmse(obs, sim):  # Relative Root Mean Squared Error
+    if obs.shape[0] == sim.shape[0]:
+        rrmse_value = rmse(obs, sim) / torch.mean(obs)
+        return rrmse_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def agreementindex(obs, sim):  # Agreement Index (d) developed by Willmott (1981)
+    if obs.shape[0] == sim.shape[0]:
+        mean_eval = torch.mean(obs)
+        numerator = torch.sum((obs - sim) ** 2)
+        denominator = torch.sum(
+            (
+                    torch.abs(sim - mean_eval)
+                    + torch.abs(obs - mean_eval)
+            )
+            ** 2
+        )
+        agreement_index = 1 - (numerator / denominator)
+        return agreement_index
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def covariance(obs, sim):
+    if obs.shape[0] == sim.shape[0]:
+        obs_mean = torch.mean(obs)
+        sim_mean = torch.mean(sim)
+        covariance_value = torch.mean((obs - obs_mean) * (sim - sim_mean))
+        return covariance_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def decomposed_mse(obs, sim):
+    if obs.shape[0] == sim.shape[0]:
+        e_std = torch.std(obs)
+        s_std = torch.std(sim)
+        bias_squared = bias(obs, sim) ** 2
+        sdsd = (e_std - s_std) ** 2
+        lcs = 2 * e_std * s_std * (1 - correlationcoefficient(obs, sim))
+        decomposed_mse_value = bias_squared + sdsd + lcs
+        return decomposed_mse_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def kge(obs, sim, return_all=False):
+    if obs.shape[0] == sim.shape[0]:
+        # Compute correlation using torch.corrcoef
+        stacked = torch.stack([obs, sim], dim=0)
+        cc = torch.corrcoef(stacked)[0, 1]
+        alpha = torch.std(sim) / torch.std(obs)
+        beta = torch.sum(sim) / torch.sum(obs)
+        kge_value = 1 - torch.sqrt((cc - 1) ** 2 + (alpha - 1) ** 2 + (beta - 1) ** 2)
+        if return_all:
+            return kge_value, cc, alpha, beta
+        else:
+            return kge_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def rsr(obs, sim):  # RMSE-observations standard deviation ratio
+    if obs.shape[0] == sim.shape[0]:
+        rsr_value = rmse(obs, sim) / torch.std(obs)
+        return rsr_value
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def volume_error(obs, sim):
+    if obs.shape[0] == sim.shape[0]:
+        ve = torch.sum(sim - obs) / torch.sum(obs)
+        return ve
+    else:
+        logging.warning("obs and sim tensors do not have the same length.")
+        return torch.nan
+
+
+def peak_error(obs_peaks, sim_peaks):
+    peak_error_value = torch.mean(torch.abs(obs_peaks - sim_peaks) / obs_peaks) * 100
+    return peak_error_value
+
+
+from collections import OrderedDict
+
+MODEL_PARAM_DICT = {
+    "xaj": {
+        "param_name": [
+            "K",  # ratio of potential evapotranspiration to reference crop evaporation generally from Allen, 1998
+            "UM",  # Tension water capacity in the upper layer
+            "LM",  # Tension water capacity in the lower layer
+            "DM",  # Tension water capacity in the deepest layer
+            # "C",  # The coefficient of deep evapotranspiration
+
+            "B",  # The exponent of the tension water capacity curve
+            "IM",  # The ratio of the impervious to the total area of the basin
+
+            "SM",  # The areal mean of the free water capacity of surface soil layer
+            "EX",  # The exponent of the free water capacity curve
+            "KI",  # Outflow coefficients of interflow
+            "KG",  # Outflow coefficients of groundwater
+
+            "CI",  # The recession constant of the lower interflow
+            "CG",  # The recession constant of groundwater storage
+            "CS",
+            "L",  # Lag time
+        ],
+        "param_range": OrderedDict(
+            {
+                "K": [0.1, 1.0],
+                "UM": [0.0, 20.0],
+                "LM": [60.0, 90.0],
+                "DM": [60.0, 90.0],  # [60.0, 120.0]
+                # "C": [0.1, 0.2],
+
+                "B": [0.2, 0.3],
+                "IM": [0.01, 0.1],
+
+                "SM": [1, 100.0],
+                "EX": [1.0, 1.5],
+                "KI": [0.0, 0.7],
+                "KG": [0.0, 0.7],
+
+                "CI": [0.0, 0.99],
+                "CG": [0.99, 0.9999],
+                "CS": [0.0, 0.99],
+                "L": [0.0, 10.0],  # unit is day [1.0, 10.0]
+            }
+        ),
+    },
+}
+
+import torch.nn as nn
+
+
+class dense_0303(nn.Module):
+    def __init__(self, n_input_features, n_output_features, dr=0.1):
+        super().__init__()
+        self.input_proj = nn.Linear(n_input_features, 64)
+        self.res1 = nn.Sequential(
+            nn.Linear(64, 64),
+            nn.ReLU(),
+            nn.Dropout(dr),
+            nn.Linear(64, 64),
+        )
+        self.res2 = nn.Sequential(
+            nn.Linear(64, 64),
+            nn.ReLU(),
+            nn.Dropout(dr),
+            nn.Linear(64, 64),
+        )
+        self.downsample = nn.Sequential(
+            nn.Linear(64, 32),
+            nn.ReLU(),
+            nn.Dropout(dr)
+        )
+        self.output = nn.Linear(32, n_output_features)
+        self.relu = nn.ReLU()
+        self.dropout = nn.Dropout(dr)
+
+    def forward(self, z):
+        x = self.relu(self.input_proj(z))
+        residual = x
+        x = self.res1(x)
+        x = self.relu(x + residual)
+        x = self.dropout(x)
+        residual = x
+        x = self.res2(x)
+        x = self.relu(x + residual)
+        x = self.dropout(x)
+        x = self.downsample(x)
+        return self.output(x)
+
+
+import torch
+from torch import nn
+from torch import Tensor
+from typing import Optional
+
+PRECISION = 1e-5
+
+
+# noinspection PyTypeChecker
+def calculate_evap(lm, c, wu0, wl0, prcp, pet) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    tensor_min = torch.full_like(wu0, 0.0)
+    eu = torch.where(wu0 + prcp >= pet, pet, wu0 + prcp)
+    ed = torch.where((wl0 < c * lm) & (wl0 < c * (pet - eu)), c * (pet - eu) - wl0, tensor_min)
+    el = torch.where(wu0 + prcp >= pet, tensor_min,
+                     torch.where(wl0 >= c * lm, (pet - eu) * wl0 / lm, torch.where(wl0 >= c * (pet - eu), c * (pet - eu), wl0)))
+    return eu, el, ed
+
+
+def calculate_prcp_runoff(b, wm, w0, pe):
+    wmm = wm * (1 + b)
+    a = wmm * (1 - (1 - w0 / wm) ** (1 / (1 + b)))
+    if torch.isnan(a).any():
+        raise ValueError("Error: NaN values detected. Try set clamp function or check your data!!!")
+    r_cal = torch.where(pe > 0.0,
+                        torch.where(pe + a < wmm,
+                                    pe - (wm - w0) + wm * (1 - torch.clamp(a + pe, max=wmm) / wmm) ** (1 + b), pe - (wm - w0)),
+                        torch.full_like(pe, 0.0))  # torch.clamp is used for gradient not to be NaN, see more in xaj_sources function
+    if torch.isnan(r_cal).any():
+        raise ValueError("Error: NaN values detected. Try set clamp function or check your data!!!")
+    r = torch.clamp(r_cal, min=0.0)
+    r_im_cal = pe
+    r_im = torch.clamp(r_im_cal, min=0.0)
+    return r, r_im
+
+
+# noinspection PyTypeChecker
+def calculate_w_storage(um, lm, dm, wu0, wl0, wd0, eu, el, ed, pe, r):
+    tensor_zeros = torch.full_like(wu0, 0.0)
+    wu = torch.where(
+        pe > 0.0,
+        torch.where(wu0 + pe - r < um, wu0 + pe - r, um),
+        torch.where(wu0 + pe > 0.0, wu0 + pe, tensor_zeros))
+    wd = torch.where(pe > 0.0,
+                     torch.where(wu0 + wl0 + pe - r > um + lm, wu0 + wl0 + wd0 + pe - r - um - lm, wd0), wd0 - ed)
+    wl = torch.where(pe > 0.0, wu0 + wl0 + wd0 + pe - r - wu - wd, wl0 - el)
+    tensor_mins = torch.full_like(um, 0.0)
+    wu_ = torch.clamp(wu, min=tensor_mins, max=um)
+    wl_ = torch.clamp(wl, min=tensor_mins, max=lm)
+    wd_ = torch.clamp(wd, min=tensor_mins, max=dm)
+    return wu_, wl_, wd_
+
+
+def xaj_generation(p_and_e: Tensor, k, b, um, lm, dm, c, wu0: Tensor = None, wl0: Tensor = None, wd0: Tensor = None) -> tuple:
+    prcp = torch.clamp(p_and_e[:, 0], min=0.0)
+    pet = torch.clamp(p_and_e[:, 1] * k, min=0.0)
+    wm = um + lm + dm
+    if wu0 is None:
+        wu0 = 0.6 * (um.detach())
+    if wl0 is None:
+        wl0 = 0.6 * (lm.detach())
+    if wd0 is None:
+        wd0 = 0.6 * (dm.detach())
+    w0_ = wu0 + wl0 + wd0
+    w0 = torch.clamp(w0_, max=wm - 1e-5)
+
+    eu, el, ed = calculate_evap(lm, c, wu0, wl0, prcp, pet)
+    e = eu + el + ed
+    prcp_difference = prcp - e
+    pe = torch.clamp(prcp_difference, min=0.0)
+    r, rim = calculate_prcp_runoff(b, wm, w0, pe)
+
+    wu, wl, wd = calculate_w_storage(um, lm, dm, wu0, wl0, wd0, eu, el, ed, prcp_difference, r)
+    return (r, rim, e, pe), (wu, wl, wd)
+
+
+# noinspection PyTypeChecker
+def xaj_sources(pe, r, sm, ex, ki, kg, s0: Optional[Tensor] = None, fr0: Optional[Tensor] = None, book="HF") -> tuple:
+    ms = sm * (1 + ex)
+    if fr0 is None:
+        fr0 = torch.full_like(sm, 0.5)
+    if s0 is None:
+        s0 = 0.5 * (sm.clone().detach())
+    fr = torch.clone(fr0)
+    fr_mask = r > 0.0
+    fr[fr_mask] = r[fr_mask] / pe[fr_mask]
+    if torch.isnan(fr).any():
+        raise ValueError("Error: NaN values detected. Try set clamp function or check your data!!!")
+    if any(fr == 0.0):
+        raise ArithmeticError("Please check fr's value, fr==0.0 will cause error in the next step!")
+    ss = torch.clone(s0)
+    s = torch.clone(s0)
+    ss[fr_mask] = fr0[fr_mask] * s0[fr_mask] / fr[fr_mask]
+
+    if book == "HF":
+        ss = torch.clamp(ss, max=sm - PRECISION)
+        au = ms * (1.0 - (1.0 - ss / sm) ** (1.0 / (1.0 + ex)))
+        if torch.isnan(au).any():
+            raise ValueError("Error: NaN values detected. Try set clamp function or check your data!!!")
+
+        rs = torch.full_like(r, 0.0)
+        rs[fr_mask] = torch.where(pe[fr_mask] + au[fr_mask] < ms[fr_mask],
+                                  torch.clamp(fr[fr_mask] * (pe[fr_mask] - sm[fr_mask] + ss[fr_mask] + sm[fr_mask] * (
+                                          (1 - torch.clamp(pe[fr_mask] + au[fr_mask], max=ms[fr_mask]) / ms[fr_mask]) ** (1 + ex[fr_mask]))), min=0.0),
+                                  torch.clamp(fr[fr_mask] * (pe[fr_mask] + ss[fr_mask] - sm[fr_mask]), min=0.0))
+        rs = torch.clamp(rs, max=r)
+        s[fr_mask] = ss[fr_mask] + (r[fr_mask] - rs[fr_mask]) / fr[fr_mask]
+        s = torch.clamp(s, max=sm)
+    else:
+        raise ValueError("Please set book as 'HF' or 'EH'!")
+    ri = ki * s * fr
+    rg = kg * s * fr
+    s1 = s * (1 - ki - kg)
+    return (rs, ri, rg), (s1, fr)
+
+
+def linear_reservoir(area_permeable, x, weight, last_y: Optional[Tensor] = None):
+    u = area_permeable / 3.6
+    if last_y is None:
+        last_y = torch.full_like(weight, 0.1)
+    return weight * last_y + (1 - weight) * x * u
+
+
+class Xaj4Dpl(nn.Module):
+    def __init__(self, warmup_length: int, source_book="HF", source_type="sources"):
+        super(Xaj4Dpl, self).__init__()
+        self.params_names = MODEL_PARAM_DICT["xaj"]["param_name"]
+        param_range = MODEL_PARAM_DICT["xaj"]["param_range"]
+        self.k_scale = param_range["K"]
+        self.um_scale = param_range["UM"]
+        self.lm_scale = param_range["LM"]
+        self.dm_scale = param_range["DM"]
+        # self.c_scale = param_range["C"]
+        self.b_scale = param_range["B"]
+        self.im_scale = param_range["IM"]
+        self.sm_scale = param_range["SM"]
+        self.ex_scale = param_range["EX"]
+        self.ki_scale = param_range["KI"]
+        self.kg_scale = param_range["KG"]
+        self.ci_scale = param_range["CI"]
+        self.cg_scale = param_range["CG"]
+        self.cs_scale = param_range["CS"]
+        self.l_scale = param_range["L"]
+        # self.a_scale = param_range["A"]
+        # self.theta_scale = param_range["THETA"]
+        # self.kernel_size = kernel_size
+        self.warmup_length = warmup_length
+        # there are 2 input variables in XAJ: P and PET
+        # self.feature_size = 2
+        self.source_book = source_book
+        self.source_type = source_type
+        # self.warmup_states = None
+
+    def forward(self, p_and_e, parameters, return_state=False):
+        """
+        run XAJ model
+
+        Parameters
+        ----------
+        p_and_e
+            precipitation and potential evapotranspiration
+        parameters
+            parameters of XAJ model
+        return_state
+            if True, return state values, mainly for warmup periods
+        Returns
+        -------
+        torch.Tensor
+            streamflow got by XAJ
+        """
+        k = self.k_scale[0] + parameters[:, 0] * (self.k_scale[1] - self.k_scale[0])
+        um = self.um_scale[0] + parameters[:, 1] * (self.um_scale[1] - self.um_scale[0])
+        lm = self.lm_scale[0] + parameters[:, 2] * (self.lm_scale[1] - self.lm_scale[0])
+        dm = self.dm_scale[0] + parameters[:, 3] * (self.dm_scale[1] - self.dm_scale[0])
+        # c = self.c_scale[0] + parameters[:, 4] * (self.c_scale[1] - self.c_scale[0])
+        c = torch.full_like(dm, 0.17)
+        b = self.b_scale[0] + parameters[:, 4] * (self.b_scale[1] - self.b_scale[0])
+        im = self.im_scale[0] + parameters[:, 5] * (self.im_scale[1] - self.im_scale[0])
+        sm = self.sm_scale[0] + parameters[:, 6] * (self.sm_scale[1] - self.sm_scale[0])
+        ex = self.ex_scale[0] + parameters[:, 7] * (self.ex_scale[1] - self.ex_scale[0])
+        ki_ = self.ki_scale[0] + parameters[:, 8] * (self.ki_scale[1] - self.ki_scale[0])
+        kg_ = self.kg_scale[0] + parameters[:, 9] * (self.kg_scale[1] - self.kg_scale[0])
+        ki = torch.where(ki_ + kg_ < 1.0, ki_, (1 - PRECISION) / (ki_ + kg_) * ki_)
+        kg = torch.where(ki_ + kg_ < 1.0, kg_, (1 - PRECISION) / (ki_ + kg_) * kg_)
+        ci = self.ci_scale[0] + parameters[:, 10] * (self.ci_scale[1] - self.ci_scale[0])
+        cg = self.cg_scale[0] + parameters[:, 11] * (self.cg_scale[1] - self.cg_scale[0])
+        cs = self.cs_scale[0] + parameters[:, 12] * (self.cs_scale[1] - self.cs_scale[0])
+        l = self.l_scale[0] + parameters[:, 13] * (self.l_scale[1] - self.l_scale[0])
+
+        w0 = (0.5 * (um.detach()), 0.5 * (lm.detach()), 0.5 * (dm.detach()))
+        s0 = 0.5 * (sm.detach())
+        fr0 = torch.full_like(ci, 0.5)
+        qi0 = torch.full_like(ci, 0.2)
+        qg0 = torch.full_like(cg, 0.1)
+
+        inputs = p_and_e  # (216, 128, 2)
+        area = torch.full_like(im, 477.0)  # (128)
+        area_impermeable = area * im
+        area_permeable = area * (1 - im)
+
+        qim = torch.full_like(inputs[:, :, 0], 0.0)
+        qs = torch.full_like(inputs[:, :, 0], 0.0)
+        ris = torch.full_like(inputs[:, :, 0], 0.0)
+        rgs = torch.full_like(inputs[:, :, 0], 0.0)
+        qt = torch.full_like(inputs[:, :, 0], 0.0)
+        es = torch.full_like(inputs[:, :, 0], 0.0)
+
+        for i in range(inputs.shape[0]):
+            if i == 0:
+                (r, rim, e, pe), w = xaj_generation(inputs[i, :, :], k, b, um, lm, dm, c, *w0)
+                if self.source_type == "sources":
+                    (rs, ri, rg), (s, fr) = xaj_sources(pe, r, sm, ex, ki, kg, s0, fr0, book=self.source_book)
+                else:
+                    raise NotImplementedError("No such divide-sources method")
+            else:
+                (r, rim, e, pe), w = xaj_generation(inputs[i, :, :], k, b, um, lm, dm, c, *w)
+                if self.source_type == "sources":
+                    (rs, ri, rg), (s, fr) = xaj_sources(pe, r, sm, ex, ki, kg, s, fr, book=self.source_book)
+                else:
+                    raise NotImplementedError("No such divide-sources method")
+            qim[i, :] = rim * area_impermeable / 3.6
+            qs[i, :] = rs * area_permeable / 3.6
+            ris[i, :] = ri
+            rgs[i, :] = rg
+            es[i, :] = e
+
+        for i in range(inputs.shape[0]):
+            if i == 0:
+                qi = linear_reservoir(area_permeable, ris[i, :], ci, qi0)
+                qg = linear_reservoir(area_permeable, rgs[i, :], cg, qg0)
+            else:
+                qi = linear_reservoir(area_permeable, ris[i, :], ci, qi)
+                qg = linear_reservoir(area_permeable, rgs[i, :], cg, qg)
+            qt[i, :] = qim[i, :] + qs[i, :] + qi + qg
+
+        l_float = l
+        lags = l_float.detach().long()
+        alpha = torch.clamp(l_float - lags, min=0.0, max=1.0)
+
+        q_out_steps = []
+        n_batch = qt.shape[1]
+        for t in range(inputs.shape[0]):
+            q_prev = q_out_steps[t - 1] if t > 0 else torch.zeros_like(qt[0])
+            mask_reach = (t >= lags)
+            mask_reach2 = (t >= (lags + 1))
+            lag_idx1 = torch.clamp(t - lags, min=0)
+            lag_idx2 = torch.clamp(t - (lags + 1), min=0)
+            batch_idx = torch.arange(n_batch)
+            q_lag1 = qt[lag_idx1, batch_idx]
+            q_lag2 = qt[lag_idx2, batch_idx]
+            q_lag1 = torch.where(mask_reach, q_lag1, torch.zeros_like(q_lag1))
+            q_lag2 = torch.where(mask_reach2, q_lag2, torch.zeros_like(q_lag2))
+            qt_lag = (1.0 - alpha) * q_lag1 + alpha * q_lag2
+            q_current = cs * q_prev + (1.0 - cs) * qt_lag
+            q_current = torch.where(mask_reach, q_current, torch.zeros_like(q_current))
+            q_out_steps.append(q_current)
+        q_out = torch.stack(q_out_steps, dim=0)
+        if return_state:
+            return q_out, es, *w, s, fr, qi, qg
+        return q_out
+
+
+class DplLstmXaj(nn.Module):
+    def __init__(self, n_input_features, n_output_features, warmup_length, param_limit_func, source_book, source_type):
+        super(DplLstmXaj, self).__init__()
+        self.dl_model = dense_0303(n_input_features, n_output_features)
+        self.pb_model = Xaj4Dpl(warmup_length, source_book=source_book, source_type=source_type)
+        self.param_func = param_limit_func
+
+    def forward(self, z, x):
+        q = lstm_pbm(self.dl_model, self.pb_model, self.param_func, z, x)
+        return q
+
+
+def lstm_pbm(dl_model, pb_model, param_func, z, x):
+    gen = dl_model(z)  # [batch, 15]
+    if torch.isnan(gen).any():
+        raise ValueError("Error: NaN values detected. Check your data firstly!!!")
+    if param_func == "sigmoid":
+        params = F.sigmoid(gen)
+    elif param_func == "clamp":
+        params = torch.clamp(gen, min=0.0, max=1.0)
+    else:
+        raise NotImplementedError("We don't provide this way to limit parameters' range!! Please choose sigmoid or clamp")
+    return pb_model(x, params)
+
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import torch.optim as optim
+from torch.utils.data import Dataset, DataLoader
+import pandas as pd
+import os
+import sys
+import numpy as np
+from sklearn.preprocessing import StandardScaler  # MinMaxScaler
+
+device = torch.device("cpu")
+# device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"Using device: {device}")
+
+data = pd.read_csv('/share/home/wangzhl/HK2-grid-shap/dpl/202611/大庙峡 全3-dpl输入-16103-23648.csv')
+seq_length = 216
+warmup_length = 96
+main_length = seq_length - warmup_length
+total_events = len(data) // seq_length
+
+events = []
+for i in range(total_events):
+    start_idx = i * seq_length
+    end_idx = start_idx + seq_length
+    seq_data = data.iloc[start_idx:end_idx]
+    events.append(seq_data)
+
+np.random.seed(42)
+np.random.shuffle(events)
+
+
+def extract_features(event):
+    rain = event.iloc[:, 0].values
+    et = event.iloc[:, 1].values
+    rain_pre = rain[:warmup_length]
+    et_pre = et[:warmup_length]
+    rain_main = rain[warmup_length:]
+    et_main = et[warmup_length:]
+
+    features = []
+
+    et_pre_total = np.sum(et_pre)
+    features.append(et_pre_total)
+    rain_pre_total = np.sum(rain_pre)
+    features.append(rain_pre_total)
+    rain_pre_max = np.max(rain_pre)
+    features.append(rain_pre_max)
+    if rain_pre_total > 0:
+        rain_pre_mean = rain_pre_total / (np.sum(rain_pre > 0))
+    else:
+        rain_pre_mean = 0
+    features.append(rain_pre_mean)
+    rain_pre_duration_ratio = np.sum(rain_pre > 0) / warmup_length
+    features.append(rain_pre_duration_ratio)
+    rain_pre_intense = np.sum(rain_pre > 8) / warmup_length
+    features.append(rain_pre_intense)
+
+    et_main_total = np.sum(et_main)
+    features.append(et_main_total)
+    rain_main_total = np.sum(rain_main)
+    features.append(rain_main_total)
+    rain_main_max = np.max(rain_main)
+    features.append(rain_main_max)
+    rain_main_mean = rain_main_total / (np.sum(rain_main > 0))
+    features.append(rain_main_mean)
+    rain_main_duration_ratio = np.sum(rain_main > 0) / main_length
+    features.append(rain_main_duration_ratio)
+    rain_main_intense = np.sum(rain_main > 8) / main_length
+    features.append(rain_main_intense)
+    peak_idx = np.argmax(rain_main)
+    peak_position = (peak_idx + 1) / main_length
+    features.append(peak_position)
+    rain_main_indices = np.where(rain_main > 0)[0]
+    if len(rain_main_indices) > 0 and rain_main_total > 0:
+        rain_start = rain_main_indices[0]
+        peak_idx = np.argmax(rain_main)
+        rise_time = (peak_idx - rain_start) / main_length
+    else:
+        rise_time = 0
+    features.append(rise_time)
+    if len(rain_main_indices) > 0 and rain_main_total > 0:
+        rain_end = rain_main_indices[-1]
+        peak_idx = np.argmax(rain_main)
+        fall_time = (rain_end - peak_idx) / main_length
+    else:
+        fall_time = 0
+    features.append(fall_time)
+    symmetry = rise_time / fall_time
+    features.append(symmetry)
+
+    et_total = np.sum(et)
+    features.append(et_total)
+    rain_total = np.sum(rain)
+    features.append(rain_total)
+    rain_et_ratio = rain_total / et_total
+    features.append(rain_et_ratio)
+    rain_pre_main_ratio = rain_pre_total / rain_main_total
+    features.append(rain_pre_main_ratio)
+    return np.array(features, dtype=np.float32)
+
+
+all_features = []
+for event in events:
+    features = extract_features(event)
+    all_features.append(features)
+all_features = pd.DataFrame(all_features)
+
+train_features = all_features[:128]
+val_features = all_features[128:153]
+test_features = all_features[153:178]
+train_sequences = events[:128]
+val_sequences = events[128:153]
+test_sequences = events[153:178]
+scaler = StandardScaler()
+train_scaled = scaler.fit_transform(train_features)
+val_scaled = scaler.transform(val_features)
+test_scaled = scaler.transform(test_features)
+
+train_tensor_scaled = torch.tensor(train_scaled, dtype=torch.float32).to(device)
+val_tensor_scaled = torch.tensor(val_scaled, dtype=torch.float32).to(device)
+test_tensor_scaled = torch.tensor(test_scaled, dtype=torch.float32).to(device)
+
+train_data = pd.concat(train_sequences)
+val_data = pd.concat(val_sequences)
+test_data = pd.concat(test_sequences)
+train_tensor_raw = torch.tensor(train_data.values, dtype=torch.float32).to(device)
+val_tensor_raw = torch.tensor(val_data.values, dtype=torch.float32).to(device)
+test_tensor_raw = torch.tensor(test_data.values, dtype=torch.float32).to(device)
+
+save_root = "dpl率定验证文件1217检验上传代码"
+os.makedirs(save_root, exist_ok=True)
+torch.save(train_tensor_scaled, os.path.join(save_root, 'background_data.pt'))
+torch.save(val_tensor_scaled, os.path.join(save_root, 'val_data.pt'))
+torch.save(test_tensor_scaled, os.path.join(save_root, 'test_data.pt'))
+print("ok")
+
+
+class BasinDataset(Dataset):
+    def __init__(self, raw_data, scaled_features, seq_length=216):
+        self.raw_data = raw_data
+        self.scaled_features = scaled_features
+        self.seq_length = seq_length
+
+    def __len__(self):
+        return len(self.raw_data) // self.seq_length
+
+    def __getitem__(self, idx):
+        start_idx = idx * self.seq_length
+        seq_raw = self.raw_data[start_idx:start_idx + self.seq_length]
+        x = seq_raw[:, :2]
+        y = seq_raw[:, 2]
+        z = self.scaled_features[idx]
+
+        return z, x, y
+
+
+train_dataset = BasinDataset(train_tensor_raw, train_tensor_scaled)
+val_dataset = BasinDataset(val_tensor_raw, val_tensor_scaled)
+test_dataset = BasinDataset(test_tensor_raw, test_tensor_scaled)
+
+
+def custom_collate_fn(batch):
+    z_list = [item[0] for item in batch]
+    x_list = [item[1] for item in batch]
+    y_list = [item[2] for item in batch]
+    z = torch.stack(z_list)  # (batch_size, 2)
+    x_batch_first = torch.stack(x_list)  # (batch_size, seq_length, 2)
+    y_batch_first = torch.stack(y_list)  # (batch_size, seq_length)
+    x = x_batch_first.permute(1, 0, 2)  # (seq_length, batch_size, 2)
+    y = y_batch_first.permute(1, 0)  # (seq_length, batch_size)
+    return z, x, y
+
+
+train_loader = DataLoader(train_dataset, batch_size=8, shuffle=True, drop_last=False, collate_fn=custom_collate_fn)
+val_loader = DataLoader(val_dataset, batch_size=25, shuffle=False, drop_last=False, collate_fn=custom_collate_fn)
+test_loader = DataLoader(test_dataset, batch_size=25, shuffle=False, drop_last=False, collate_fn=custom_collate_fn)
+
+
+def train_model(model, train_loader, val_loader, criterion, optimizer, results_folder, num_epochs=None):
+    if os.path.exists(results_folder):
+        sys.exit(1)
+    else:
+        os.makedirs(results_folder)
+    best_val_loss = np.inf
+    best_epoch = 0
+    patience = 50
+    patience_counter = 0
+    best_model_path = os.path.join(results_folder, 'best_model.pth')
+    epoch_train_losses = []
+    epoch_val_losses = []
+
+    for epoch in range(num_epochs):
+        model.train()
+        train_loss = 0
+        for z, x, y in train_loader:
+            optimizer.zero_grad()
+            outputs_all = model(z, x)
+            outputs = outputs_all[warmup_length:, :]
+            y = y[warmup_length:, :]
+            loss = criterion(outputs, y)
+            loss.backward()
+            optimizer.step()
+            train_loss += loss.item()
+        epoch_train_loss = train_loss / len(train_loader)
+        epoch_train_losses.append(epoch_train_loss)
+
+        model.eval()
+        val_loss = 0
+        with torch.no_grad():
+            for z, x, y in val_loader:
+                outputs_all = model(z, x)
+                outputs = outputs_all[warmup_length:, :]
+                y = y[warmup_length:, :]
+                loss = criterion(outputs, y)
+                val_loss += loss.item()
+            epoch_val_loss = val_loss / len(val_loader)
+            epoch_val_losses.append(epoch_val_loss)
+
+        if epoch_val_loss < best_val_loss:
+            best_val_loss = epoch_val_loss
+            best_epoch = epoch + 1
+            patience_counter = 0
+            torch.save(model.state_dict(), best_model_path)
+            print(f'Epoch {best_epoch}/{num_epochs}, Train Loss: {epoch_train_loss:.4f}, Val Loss: {epoch_val_loss:.4f}')
+        else:
+            patience_counter += 1
+            if patience_counter >= patience:
+                print(f"早停触发！在Epoch {epoch + 1}停止训练，最佳模型在Epoch {best_epoch}")
+                break
+
+    if patience_counter < patience:
+        print(f"训练结束！未触发早停机制，已跑完所有{num_epochs}个epoch，最佳模型在Epoch {best_epoch}")
+    df_losses = pd.DataFrame({'Epoch': range(1, len(epoch_train_losses) + 1), 'Train Loss': epoch_train_losses, 'Val Loss': epoch_val_losses})
+    df_losses.to_csv(os.path.join(results_folder, 'Epoch_losses.csv'), index=False)
+
+
+def test_model(model, data_loader, results_folder, name):
+    model_path = os.path.join(results_folder, 'best_model.pth')
+    model.load_state_dict(torch.load(model_path, weights_only=True))
+    model.eval()
+    true = []
+    pred = []
+    test_nse_values = []
+    with torch.no_grad():
+        for z, x, y in data_loader:
+            outputs_all = model(z, x)
+            outputs = outputs_all[warmup_length:, :]
+            y = y[warmup_length:, :]
+            true.append(y)
+            pred.append(outputs)
+            for i in range(y.shape[1]):
+                y_true_sample = y[:, i]
+                y_pred_sample = outputs[:, i]
+                test_nse = nashsutcliffe(y_true_sample, y_pred_sample)
+                test_nse_values.append(test_nse.item())
+    true_batch = torch.cat(true, dim=1)
+    pred_batch = torch.cat(pred, dim=1)
+    true_max_values, true_max_indices = torch.max(true_batch, dim=0)
+    pred_max_values, pred_max_indices = torch.max(pred_batch, dim=0)
+
+    true_ = true_batch.t()
+    pred_ = pred_batch.t()
+    obs = true_.flatten()
+    sim = pred_.flatten()
+    nse_values = nashsutcliffe(obs, sim).item()
+    rmse_values = rmse(obs, sim).item()
+    kge_values = kge(obs, sim).item()
+    pbias_values = pbias(obs, sim).item()
+    peak_error_values = peak_error(true_max_values, pred_max_values).item()
+    metrics_list = [nse_values, rmse_values, kge_values, pbias_values, peak_error_values]
+    results_df = pd.DataFrame({'True': obs, 'Pred': sim})
+    file_path = os.path.join(results_folder, '{}_results.csv'.format(name))
+    results_df.to_csv(file_path, index=False)
+    nse_df = pd.DataFrame({'NSE': test_nse_values})
+    nse_file_path = os.path.join(results_folder, '{}_nse.csv'.format(name))
+    nse_df.to_csv(nse_file_path, index=False)
+    return metrics_list
+
+
+num_epochs = 1000
+n_input_features = all_features.shape[1]
+n_output_features = 14
+param_limit_func = 'sigmoid'
+source_book = 'HF'
+source_type = 'sources'
+criterion = nn.MSELoss()
+
+start = 0
+end = 2
+train_metrics_results = []
+val_metrics_results = []
+test_metrics_results = []
+for i in range(start, end):
+    model = DplLstmXaj(n_input_features, n_output_features, warmup_length, param_limit_func, source_book, source_type)
+    model.to(device)
+    optimizer = optim.Adam(model.parameters(), lr=0.0001)
+    results_folder = os.path.join("dpl率定验证文件1217检验上传代码", f"dpl-{i}")
+    train_model(model, train_loader, val_loader, criterion, optimizer, results_folder, num_epochs)
+    train_metrics_list = test_model(model, train_loader, results_folder, 'train')
+    val_metrics_list = test_model(model, val_loader, results_folder, 'val')
+    test_metrics_list = test_model(model, test_loader, results_folder, 'test')
+    train_metrics_results.append(train_metrics_list)
+    val_metrics_results.append(val_metrics_list)
+    test_metrics_results.append(test_metrics_list)
+
+train_df = pd.DataFrame(train_metrics_results, columns=['NSE', 'RMSE', 'KGE', 'PBIAS', 'Peak_Error'])
+train_df.to_csv(f'dpl率定验证文件1217检验上传代码/train_metrics_results_{start}-{end}.csv', index=False)
+val_df = pd.DataFrame(val_metrics_results, columns=['NSE', 'RMSE', 'KGE', 'PBIAS', 'Peak_Error'])
+val_df.to_csv(f'dpl率定验证文件1217检验上传代码/val_metrics_results_{start}-{end}.csv', index=False)
+test_df = pd.DataFrame(test_metrics_results, columns=['NSE', 'RMSE', 'KGE', 'PBIAS', 'Peak_Error'])
+test_df.to_csv(f'dpl率定验证文件1217检验上传代码/test_metrics_results_{start}-{end}.csv', index=False)
+
+
